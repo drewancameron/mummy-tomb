@@ -5,6 +5,7 @@ const params = new URLSearchParams(location.search);
 const PREVIEW = params.has('preview');          // no camera: show the mummy on a stand-in tablet
 const MODEL_HEIGHT = 1.51;                       // metres, as modelled
 const RISE_SECONDS = 2.6;
+const MENACE_SECONDS = 20, DANCE_SECONDS = 16;    // menace for a while, then walk like an Egyptian, then back
 
 // ---- placement, in units of "tablet widths" (the tracked image is 1 wide, centred on the origin) ----
 const DEFAULTS = { size: 1.0, turn: 0, x: 0, y: 0 };
@@ -45,7 +46,7 @@ function applyPlacement() {
 applyPlacement();
 
 // ---- model + animation ----
-let mixer, actions = {}, current, state = 'hidden', riseT = 0, lostAt = 0;
+let mixer, actions = {}, current, state = 'hidden', riseT = 0, lostAt = 0, phaseT = 0;
 const model = await new GLTFLoader().loadAsync(asset('mummy.glb')).catch(e => { fail('Could not load the mummy: ' + e.message); throw e; });
 model.scene.traverse(o => {
   if (!o.isMesh) return;
@@ -62,14 +63,14 @@ mixer.addEventListener('finished', e => {
 });
 function play(name, fade = 0.3) {
   const next = actions[name]; if (!next || next === current) return;
-  next.reset().play(); if (current) current.crossFadeTo(next, fade, false); current = next;
+  next.reset().play(); if (current) current.crossFadeTo(next, fade, false); current = next; phaseT = 0;
 }
 function summon() {            // rise out of the tablet, then menace
   state = 'rising'; riseT = 0; play('Idle', 0); hint('');
 }
 function toggle() {            // tap: calm down / menace again
   if (state !== 'up') return;
-  if (current === actions.MenaceLoop || current === actions.Menace) play('Relax', 0.25); else play('Menace', 0.3);
+  if (current === actions.MenaceLoop || current === actions.Menace || current === actions.Egyptian) play('Relax', 0.4); else play('Menace', 0.3);
 }
 const ease = t => t * t * (3 - 2 * t);
 function update(dt) {
@@ -77,6 +78,9 @@ function update(dt) {
     riseT = Math.min(1, riseT + dt / RISE_SECONDS);
     if (riseT >= 1) { state = 'up'; play('Menace', 0.4); }
   }
+  phaseT += dt;
+  if (state === 'up' && current === actions.MenaceLoop && phaseT > MENACE_SECONDS) play('Egyptian', 0.6);
+  else if (state === 'up' && current === actions.Egyptian && phaseT > DANCE_SECONDS) play('Menace', 0.6);
   const up = state === 'hidden' ? 0 : state === 'up' ? 1 : ease(riseT);
   riser.position.y = -(1 - up) * MODEL_HEIGHT * 1.04;   // model units; fully below the tablet when hidden
   riser.visible = state !== 'hidden';
