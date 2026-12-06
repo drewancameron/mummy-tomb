@@ -5,11 +5,11 @@ const params = new URLSearchParams(location.search);
 const PREVIEW = params.has('preview');          // no camera: show the mummy on a stand-in tablet
 const MODEL_HEIGHT = 1.51;                       // metres, as modelled
 const RISE_SECONDS = 2.6;
-const MENACE_SECONDS = 20, DANCE_SECONDS = 16;    // menace for a while, then walk like an Egyptian, then back
+const MENACE_SECONDS = 20, DANCE_SECONDS = 18.67;    // menace for a while, then walk like an Egyptian, then back
 
 // ---- placement, in units of "tablet widths" (the tracked image is 1 wide, centred on the origin) ----
-const DEFAULTS = { size: 1.0, turn: 0, x: 0, y: 0 };
-const KEY = 'mummy-placement-v1';
+const DEFAULTS = { size: 1.3, turn: 0, x: 0, y: 0 };
+const KEY = 'mummy-placement-v2';
 const place = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
 for (const k of Object.keys(DEFAULTS)) if (params.has(k)) place[k] = parseFloat(params.get(k));
 
@@ -73,6 +73,24 @@ function toggle() {            // tap: calm down / menace again
   if (current === actions.MenaceLoop || current === actions.Menace || current === actions.Egyptian) play('Relax', 0.4); else play('Menace', 0.3);
 }
 const ease = t => t * t * (3 - 2 * t);
+
+// A small flat marker seen at a slant has two poses that look almost the same to the tracker: the real one, and one
+// tipped the other way, which leaves the mummy lying towards the viewer. The tablet lies on the floor and is viewed from
+// above, so its normal must point up the screen; when the tracker reports the other pose, mirror it back.
+let anchorGroup = null;
+const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _v = new THREE.Vector3();
+const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _n = new THREE.Vector3(), _m = new THREE.Matrix4(), _inv = new THREE.Matrix4();
+function fixPose() {
+  if (!anchorGroup) return;
+  const A = anchorGroup.matrix;                          // tablet pose in camera space (camera at the origin, y up the screen)
+  A.decompose(_p, _q, _s); _m.makeRotationFromQuaternion(_q); _m.extractBasis(_x, _y, _n);
+  if (_n.y >= 0 || _p.lengthSq() === 0) { stage.matrix.identity(); return; }
+  _v.copy(_p).normalize();                               // line of sight to the tablet
+  _x.addScaledVector(_v, -2 * _x.dot(_v)).normalize();   // keep how the tablet looks on screen, reverse its tilt in depth
+  _y.addScaledVector(_v, -2 * _y.dot(_v)); _n.crossVectors(_x, _y).normalize(); _y.crossVectors(_n, _x);
+  _m.makeBasis(_x, _y, _n); _q.setFromRotationMatrix(_m); _m.compose(_p, _q, _s);
+  stage.matrix.multiplyMatrices(_inv.copy(A).invert(), _m);
+}
 function update(dt) {
   if (state === 'rising') {
     riseT = Math.min(1, riseT + dt / RISE_SECONDS);
@@ -86,6 +104,7 @@ function update(dt) {
   riser.visible = state !== 'hidden';
   shadow.material.opacity = up;
   mixer.update(dt);
+  fixPose();
   stage.updateWorldMatrix(true, false);
   const n = new THREE.Vector3(0, 0, 1).transformDirection(stage.matrixWorld);
   floorPlane.setFromNormalAndCoplanarPoint(n, new THREE.Vector3().setFromMatrixPosition(stage.matrixWorld));
@@ -118,7 +137,7 @@ async function startAR() {
       filterMinCF: 0.0008, filterBeta: 120, warmupTolerance: 3, missTolerance: 12 });
     const { renderer, scene, camera } = mindar;
     renderer.localClippingEnabled = true; lights(scene);
-    const anchor = mindar.addAnchor(0); anchor.group.add(stage);
+    const anchor = mindar.addAnchor(0); anchor.group.add(stage); anchorGroup = anchor.group; stage.matrixAutoUpdate = false;
     anchor.onTargetFound = () => {
       if (state === 'hidden' || performance.now() - lostAt > 4000) summon();
       hint('');
